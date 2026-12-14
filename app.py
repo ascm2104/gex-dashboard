@@ -102,7 +102,11 @@ def calculate_gamma_flip(df_sorted, fallback_spot):
         if (prev_c < 0 and curr_c >= 0) or (prev_c > 0 and curr_c <= 0):
             p_lvl, c_lvl = df_sorted.loc[i - 1, "Futures Level"], df_sorted.loc[i, "Futures Level"]
             return round(p_lvl + (abs(prev_c) / (abs(prev_c) + abs(curr_c))) * (c_lvl - p_lvl), 1)
+    pos_strikes = df_sorted[df_sorted["Net GEX ($M)"] > 0]
+    if not pos_strikes.empty:
+        return round(float(pos_strikes.iloc[0]["Futures Level"]), 1)
     return round(fallback_spot, 1)
+
 
 def fetch_gex(etf, fut_symbols, fallback, tok, zero_dte_only, s_count):
     res = requests.get("https://" + HOST + "/marketdata/v1/chains", headers={"Authorization": f"Bearer {tok}"}, params={"symbol": etf, "strikeCount": str(s_count), "strategy": "SINGLE"}, timeout=10)
