@@ -164,14 +164,24 @@ def render_card(col, title, etf, futs, fb):
             s1, s2 = st.columns(2)
             s1.metric("💰 Net GEX Total", f"${r['net_gex']:+,.2f}M")
             s2.metric("📏 Daily Exp. Move (±1σ)", f"±{r['exp_move']:,.1f} pts")
-            fig = px.bar(r["df"], x="Futures Level", y="Net GEX ($M)", hover_data=("ETF Strike",), color="Net GEX ($M)", color_continuous_scale=("#9b5de5", "#00bbf9"))
+            df_c = r["df"].copy()
+            top_pos = df_c[df_c["Net GEX ($M)"] > 0].nlargest(2, "Net GEX ($M)")
+            top_neg = df_c[df_c["Net GEX ($M)"] < 0].nsmallest(2, "Net GEX ($M)")
+            key_lvls = set(top_pos["Futures Level"]).union(set(top_neg["Futures Level"]))
+            df_c["Highlight"] = df_c["Futures Level"].apply(lambda x: f"{x:,.1f}" if x in key_lvls else "")
+            fig = px.bar(df_c, x="Futures Level", y="Net GEX ($M)", text="Highlight", hover_data=("ETF Strike",), color="Net GEX ($M)", color_continuous_scale=("#9b5de5", "#00bbf9"))
+            fig.update_traces(textposition="outside", cliponaxis=False)
             fig.add_vline(x=r["flip"], line_dash="dash", line_color="#facc15", annotation_text="Flip", annotation_position="top left")
             fig.add_vline(x=r["fut"], line_dash="solid", line_color="#ffffff", annotation_text="Spot", annotation_position="top right")
             fig.update_layout(showlegend=False, coloraxis_showscale=False)
             st.plotly_chart(fig, use_container_width=True)
+            sup_str = ", ".join(f"{x:,.1f}" for x in top_neg["Futures Level"]) or "None"
+            res_str = ", ".join(f"{x:,.1f}" for x in top_pos["Futures Level"]) or "None"
+            st.caption(f"🎯 **Top Support:** {sup_str}  |  **Top Resistance:** {res_str}")
             st.code(f"{futs[0]} | Put Wall: {r['pw']:,.1f} | Flip: {r['flip']:,.1f} | Spot: {r['fut']:,.1f} | Call Wall: {r['cw']:,.1f}", language="text")
         else:
             st.info(f"Connect Schwab in sidebar to load {futs[0]}.")
+
 
 main_col, news_col = st.columns((3, 1))
 with main_col:
