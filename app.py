@@ -184,29 +184,17 @@ def render_card(col, title, etf, futs, fb):
 
 
 
-main_col, news_col = st.columns((3, 1))
-with main_col:
-    t1, t2 = st.tabs(("⚡ Primary Indices (NQ & ES)", "📊 Broad Market (RTY & YM)"))
-    with t1:
-        c1, c2 = st.columns(2)
-        render_card(c1, "🍏 Nasdaq-100: /NQ", "QQQ", ("/NQH27", "/NQZ26", "/NQ"), 41.3)
-        render_card(c2, "🇺🇸 S&P 500: /ES", "SPY", ("/ESH27", "/ESZ26", "/ES"), 10.0)
-    with t2:
-        c3, c4 = st.columns(2)
-        render_card(c3, "🚀 Russell 2000: /RTY", "IWM", ("/RTYH27", "/RTYZ26", "/RTY"), 10.0)
-        render_card(c4, "🏛️ Dow Jones: /YM", "DIA", ("/YMH27", "/YMZ26", "/YM"), 100.0)
-
-with news_col:
-    st.subheader("📰 Live Market Wire")
-    try:
-        rss = "https://" + "feeds.content.dowjones.io" + "/public/rss/mw_topstories"
-        root = ET.fromstring(requests.get(rss, headers={"User-Agent": "Mozilla/5.0"}, timeout=5).content)
-        for item in root.findall(".//item")[:6]:
-            st.markdown(f"🔹 **[{item.find('title').text}]({item.find('link').text})**")
-            st.markdown("---")
-    except Exception:
-        st.caption("News refreshing on next cycle.")
+t1, t2 = st.tabs(("⚡ Primary Indices (NQ & ES)", "📊 Broad Market (RTY & YM)"))
+with t1:
+    c1, c2 = st.columns(2)
+    render_card(c1, "🍏 Nasdaq-100: /NQ", "QQQ", ("/NQH27", "/NQZ26", "/NQ"), 41.3)
+    render_card(c2, "🇺🇸 S&P 500: /ES", "SPY", ("/ESH27", "/ESZ26", "/ES"), 10.0)
+with t2:
+    c3, c4 = st.columns(2)
+    render_card(c3, "🚀 Russell 2000: /RTY", "IWM", ("/RTYH27", "/RTYZ26", "/RTY"), 10.0)
+    render_card(c4, "🏛️ Dow Jones: /YM", "DIA", ("/YMH27", "/YMZ26", "/YM"), 100.0)
 
 if auto_refresh:
     time.sleep(120)
     st.rerun()
+
