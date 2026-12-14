@@ -69,7 +69,6 @@ def get_valid_token(cid, csec):
             return nd.get("access_token")
         return None
     return t_data.get("access_token")
-
 token = None
 if app_key and app_secret:
     token = get_valid_token(app_key.strip(), app_secret.strip())
@@ -99,13 +98,10 @@ def calculate_gamma_flip(df_sorted, fallback_spot):
     df_sorted = df_sorted.sort_values("Futures Level").reset_index(drop=True)
     df_sorted["CumGEX"] = df_sorted["Net GEX ($M)"].cumsum()
     for i in range(1, len(df_sorted)):
-        prev_c = df_sorted.loc[i - 1, "CumGEX"]
-        curr_c = df_sorted.loc[i, "CumGEX"]
+        prev_c, curr_c = df_sorted.loc[i - 1, "CumGEX"], df_sorted.loc[i, "CumGEX"]
         if (prev_c < 0 and curr_c >= 0) or (prev_c > 0 and curr_c <= 0):
-            p_lvl = df_sorted.loc[i - 1, "Futures Level"]
-            c_lvl = df_sorted.loc[i, "Futures Level"]
-            weight = abs(prev_c) / (abs(prev_c) + abs(curr_c))
-            return round(p_lvl + weight * (c_lvl - p_lvl), 1)
+            p_lvl, c_lvl = df_sorted.loc[i - 1, "Futures Level"], df_sorted.loc[i, "Futures Level"]
+            return round(p_lvl + (abs(prev_c) / (abs(prev_c) + abs(curr_c))) * (c_lvl - p_lvl), 1)
     return round(fallback_spot, 1)
 
 def fetch_gex(etf, fut_symbols, fallback, tok, zero_dte_only, s_count):
@@ -122,8 +118,7 @@ def fetch_gex(etf, fut_symbols, fallback, tok, zero_dte_only, s_count):
         if qr.status_code == 200:
             q_json = qr.json()
             for sym in fut_symbols:
-                qd = q_json.get(sym, {}).get("quote", {})
-                lp = qd.get("lastPrice") or qd.get("mark")
+                lp = q_json.get(sym, {}).get("quote", {}).get("lastPrice") or q_json.get(sym, {}).get("quote", {}).get("mark")
                 if lp and float(lp) > 0:
                     fut_spot, ratio = float(lp), float(lp) / spot
                     break
@@ -183,19 +178,20 @@ with main_col:
         render_card(c2, "🇺🇸 S&P 500: /ES", "SPY", ("/ESH27", "/ESZ26", "/ES"), 10.0)
     with t2:
         c3, c4 = st.columns(2)
-render_card(c3, "🚀 Russell 2000: /RTY", "IWM", ("/RTYH27", "/RTYZ26", "/RTY"), 10.0)
-render_card(c4, "🏛️ Dow Jones: /YM", "DIA", ("/YMH27", "/YMZ26", "/YM"), 100.0)
-with news_col:
-st.subheader("📰 Live Market Wire")
-try:
-rss = "https://" + "feeds.content.dowjones.io" + "/public/rss/mw_topstories"
-root = ET.fromstring(requests.get(rss, headers={"User-Agent": "Mozilla/5.0"}, timeout=5).content)
-for item in root.findall(".//item")[:6]:
-st.markdown(f"🔹 {item.find('title').text}")
-st.markdown("---")
-except Exception:
-st.caption("News refreshing on next cycle.")
-if auto_refresh:
-time.sleep(120)
-st.rerun()
+        render_card(c3, "🚀 Russell 2000: /RTY", "IWM", ("/RTYH27", "/RTYZ26", "/RTY"), 10.0)
+        render_card(c4, "🏛️ Dow Jones: /YM", "DIA", ("/YMH27", "/YMZ26", "/YM"), 100.0)
 
+with news_col:
+    st.subheader("📰 Live Market Wire")
+    try:
+        rss = "https://" + "feeds.content.dowjones.io" + "/public/rss/mw_topstories"
+        root = ET.fromstring(requests.get(rss, headers={"User-Agent": "Mozilla/5.0"}, timeout=5).content)
+        for item in root.findall(".//item")[:6]:
+            st.markdown(f"🔹 **[{item.find('title').text}]({item.find('link').text})**")
+            st.markdown("---")
+    except Exception:
+        st.caption("News refreshing on next cycle.")
+
+if auto_refresh:
+    time.sleep(120)
+    st.rerun()
