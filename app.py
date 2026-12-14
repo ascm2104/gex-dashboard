@@ -170,10 +170,10 @@ def render_card(col, title, etf, futs, fb):
             key_lvls = set(top_pos["Futures Level"]).union(set(top_neg["Futures Level"]))
             df_c["Highlight"] = df_c["Futures Level"].apply(lambda x: f"<b>{x:,.1f}</b>" if x in key_lvls else "")
             fig = px.bar(df_c, x="Futures Level", y="Net GEX ($M)", text="Highlight", hover_data=("ETF Strike",), color="Net GEX ($M)", color_continuous_scale=("#9b5de5", "#00bbf9"))
-            fig.update_traces(textposition="outside", textfont=dict(size=14, color="#ffffff"), cliponaxis=False)
-            fig.add_vline(x=r["flip"], line_dash="dash", line_color="#facc15", annotation_text="Flip", annotation_position="top left", annotation_font=dict(size=13, color="#facc15"))
-            fig.add_vline(x=r["fut"], line_dash="solid", line_color="#ffffff", annotation_text="Spot", annotation_position="top right", annotation_font=dict(size=13, color="#ffffff"))
-            fig.update_layout(showlegend=False, coloraxis_showscale=False, margin=dict(t=40, b=20))
+            fig.update_traces(textposition="outside", textfont=dict(size=16, color="#ffffff"), textangle=0, cliponaxis=False)
+            fig.add_vline(x=r["flip"], line_dash="dash", line_color="#facc15", annotation_text="Flip", annotation_position="top left", annotation_font=dict(size=15, color="#facc15"))
+            fig.add_vline(x=r["fut"], line_dash="solid", line_color="#ffffff", annotation_text="Spot", annotation_position="top right", annotation_font=dict(size=15, color="#ffffff"))
+            fig.update_layout(showlegend=False, coloraxis_showscale=False, uniformtext_minsize=16, uniformtext_mode="show", xaxis=dict(tickfont=dict(size=14)), yaxis=dict(tickfont=dict(size=14)), margin=dict(t=55, b=35))
             st.plotly_chart(fig, use_container_width=True)
             sup_str = ", ".join(f"{x:,.1f}" for x in top_neg["Futures Level"]) or "None"
             res_str = ", ".join(f"{x:,.1f}" for x in top_pos["Futures Level"]) or "None"
@@ -181,6 +181,7 @@ def render_card(col, title, etf, futs, fb):
             st.code(f"{futs[0]} | Put Wall: {r['pw']:,.1f} | Flip: {r['flip']:,.1f} | Spot: {r['fut']:,.1f} | Call Wall: {r['cw']:,.1f}", language="text")
         else:
             st.info(f"Connect Schwab in sidebar to load {futs[0]}.")
+
 
 
 
