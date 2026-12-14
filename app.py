@@ -12,7 +12,7 @@ TOKEN_FILE = "schwab_token.json"
 col_title, col_refresh, col_clock = st.columns((3, 1, 1))
 with col_title:
     st.title("⚡ Institutional Futures GEX Cockpit")
-    st.caption("Live Dealer Hedging Walls • NQ • ES • RTY • YM")
+    st.caption("Live Dealer Hedging Walls • Gamma Flip • 0DTE Filter")
 with col_refresh:
     auto_refresh = st.checkbox("🔄 Auto-Refresh (2m)", value=False)
     if st.button("Refresh Now"):
@@ -29,6 +29,11 @@ default_sec = st.secrets.get("SCHWAB_APP_SECRET", "") if hasattr(st, "secrets") 
 
 app_key = st.sidebar.text_input("App Key (Client ID)", value=default_key, type="password")
 app_secret = st.sidebar.text_input("App Secret", value=default_sec, type="password")
+
+st.sidebar.markdown("---")
+st.sidebar.header("🎛️ Gamma Filter Settings")
+exp_filter = st.sidebar.radio("Expiration Scope", ("All Expirations (Full Book)", "0DTE / Front Expiration Only"))
+strike_win = st.sidebar.slider("Strike Window Around Spot", 12, 40, 24, step=4)
 
 def save_tokens(token_data):
     token_data["saved_at"] = time.time()
@@ -84,8 +89,21 @@ if app_key and app_secret:
             else:
                 st.sidebar.error(f"Auth Error ({res.status_code}): {res.text}")
 
-def fetch_gex(etf, fut_symbols, fallback, tok):
-    res = requests.get("https://" + HOST + "/marketdata/v1/chains", headers={"Authorization": f"Bearer {tok}"}, params={"symbol": etf, "strikeCount": "20", "strategy": "SINGLE"}, timeout=10)
+def calculate_gamma_flip(df_sorted, fallback_spot):
+    df_sorted = df_sorted.sort_values("Futures Level").reset_index(drop=True)
+    df_sorted["CumGEX"] = df_sorted["Net GEX ($M)"].cumsum()
+    for i in range(1, len(df_sorted)):
+        prev_c = df_sorted.loc[i - 1, "CumGEX"]
+        curr_c = df_sorted.loc[i, "CumGEX"]
+        if (prev_c < 0 and curr_c >= 0) or (prev_c > 0 and curr_c <= 0):
+            p_lvl = df_sorted.loc[i - 1, "Futures Level"]
+            c_lvl = df_sorted.loc[i, "Futures Level"]
+            weight = abs(prev_c) / (abs(prev_c) + abs(curr_c))
+            return round(p_lvl + weight * (c_lvl - p_lvl), 1)
+    return round(fallback_spot, 1)
+
+def fetch_gex(etf, fut_symbols, fallback, tok, zero_dte_only, s_count):
+    res = requests.get("https://" + HOST + "/marketdata/v1/chains", headers={"Authorization": f"Bearer {tok}"}, params={"symbol": etf, "strikeCount": str(s_count), "strategy": "SINGLE"}, timeout=10)
     if res.status_code != 200:
         return None
     data = res.json()
@@ -105,29 +123,50 @@ def fetch_gex(etf, fut_symbols, fallback, tok):
                     break
     except Exception:
         pass
-    recs = []
+    
+    all_exps = sorted(list(set(list(data.get("callExpDateMap", {}).keys()) + list(data.get("putExpDateMap", {}).keys()))))
+    target_exps = {all_exps[0]} if (zero_dte_only and all_exps) else set(all_exps)
+    active_exp_label = all_exps[0].split(":")[0] if (zero_dte_only and all_exps) else f"All ({len(all_exps)} exps)"
+    
+    records = []
     for m_key, mult in (("callExpDateMap", 1), ("putExpDateMap", -1)):
-        for exp in data.get(m_key, {}).values():
-            for k, clist in exp.items():
+        for exp, strikes_map in data.get(m_key, {}).items():
+            if exp not in target_exps:
+                continue
+            for k, clist in strikes_map.items():
                 for c in clist:
                     gex = float(c.get("gamma", 0)) * float(c.get("openInterest", 0)) * 100 * spot * 0.01 * mult
-                    recs.append({"ETF Strike": float(k), "Futures Level": round(float(k) * ratio, 1), "Net GEX ($M)": gex / 1e6})
-    df = pd.DataFrame(recs)
+                    records.append({"ETF Strike": float(k), "Futures Level": round(float(k) * ratio, 1), "Net GEX ($M)": gex / 1e6})
+    df = pd.DataFrame(records)
     if df.empty:
         return None
     grp = df.groupby(list(("ETF Strike", "Futures Level")), as_index=False).sum()
-    return {"df": grp, "etf": spot, "fut": fut_spot, "cw": grp.loc[grp["Net GEX ($M)"].idxmax()]["Futures Level"], "pw": grp.loc[grp["Net GEX ($M)"].idxmin()]["Futures Level"], "reg": "🟢 Positive Gamma" if grp["Net GEX ($M)"].sum() >= 0 else "🔴 Negative Gamma"}
+    flip_lvl = calculate_gamma_flip(grp, fut_spot)
+    
+    return {
+        "df": grp,
+        "etf": spot,
+        "fut": fut_spot,
+        "cw": grp.loc[grp["Net GEX ($M)"].idxmax()]["Futures Level"],
+        "pw": grp.loc[grp["Net GEX ($M)"].idxmin()]["Futures Level"],
+        "flip": flip_lvl,
+        "exp_lbl": active_exp_label,
+        "reg": "🟢 Positive Gamma" if fut_spot >= flip_lvl else "🔴 Negative Gamma"
+    }
 
 def render_card(col, title, etf, futs, fb):
     with col:
         st.subheader(title)
-        r = fetch_gex(etf, futs, fb, token) if token else None
+        is_0dte = (exp_filter == "0DTE / Front Expiration Only")
+        r = fetch_gex(etf, futs, fb, token, is_0dte, strike_win) if token else None
         if r:
-            st.metric(f"Live {futs[0]} Spot", f"{r['fut']:,.2f}", f"{etf}: ${r['etf']:.2f} • {r['reg']}")
-            m1, m2 = st.columns(2)
-            m1.metric("🔴 Call Wall (Res)", f"{r['cw']:,.1f}")
-            m2.metric("🟢 Put Wall (Sup)", f"{r['pw']:,.1f}")
+            st.metric(f"Live {futs[0]} Spot ({r['exp_lbl']})", f"{r['fut']:,.2f}", f"{etf}: ${r['etf']:.2f} • {r['reg']}")
+            m1, m2, m3 = st.columns(3)
+            m1.metric("🔴 Call Wall", f"{r['cw']:,.1f}")
+            m2.metric("⚡ Gamma Flip", f"{r['flip']:,.1f}")
+            m3.metric("🟢 Put Wall", f"{r['pw']:,.1f}")
             fig = px.bar(r["df"], x="Futures Level", y="Net GEX ($M)", hover_data=("ETF Strike",), color="Net GEX ($M)", color_continuous_scale=("#9b5de5", "#00bbf9"))
+            fig.add_vline(x=r["flip"], line_dash="dash", line_color="#facc15", annotation_text="Flip", annotation_position="top")
             fig.update_layout(showlegend=False, coloraxis_showscale=False)
             st.plotly_chart(fig, use_container_width=True)
         else:
@@ -138,17 +177,17 @@ with main_col:
     t1, t2 = st.tabs(("⚡ Primary Indices (NQ & ES)", "📊 Broad Market (RTY & YM)"))
     with t1:
         c1, c2 = st.columns(2)
-        render_card(c1, "🍏 Nasdaq-100: /NQ", "QQQ", ("/NQZ26", "/NQH27", "/NQ"), 41.3)
-        render_card(c2, "🇺🇸 S&P 500: /ES", "SPY", ("/ESZ26", "/ESH27", "/ES"), 10.0)
+        render_card(c1, "🍏 Nasdaq-100: /NQ", "QQQ", ("/NQH27", "/NQZ26", "/NQ"), 41.3)
+        render_card(c2, "🇺🇸 S&P 500: /ES", "SPY", ("/ESH27", "/ESZ26", "/ES"), 10.0)
     with t2:
         c3, c4 = st.columns(2)
-        render_card(c3, "🚀 Russell 2000: /RTY", "IWM", ("/RTYZ26", "/RTYH27", "/RTY"), 10.0)
-        render_card(c4, "🏛️ Dow Jones: /YM", "DIA", ("/YMZ26", "/YMH27", "/YM"), 100.0)
+        render_card(c3, "🚀 Russell 2000: /RTY", "IWM", ("/RTYH27", "/RTYZ26", "/RTY"), 10.0)
+        render_card(c4, "🏛️ Dow Jones: /YM", "DIA", ("/YMH27", "/YMZ26", "/YM"), 100.0)
 
 with news_col:
     st.subheader("📰 Live Market Wire")
     try:
-        rss = "https://" + "https://marketwatch.com" + "/marketwatch/topstories/"
+        rss = "https://" + "feeds.content.dowjones.io" + "/public/rss/mw_topstories"
         root = ET.fromstring(requests.get(rss, headers={"User-Agent": "Mozilla/5.0"}, timeout=5).content)
         for item in root.findall(".//item")[:6]:
             st.markdown(f"🔹 **[{item.find('title').text}]({item.find('link').text})**")
