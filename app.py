@@ -1,25 +1,35 @@
 import streamlit as st
 import pandas as pd
 import plotly.express as px
-import datetime, time, json, os, requests, base64, urllib.parse
+import datetime, time, json, os, math, requests, base64, urllib.parse
 import xml.etree.ElementTree as ET
+from zoneinfo import ZoneInfo
 
 st.set_page_config(layout="wide", page_title="Institutional Futures GEX Cockpit")
 
 HOST = "api." + "schwabapi.com"
 TOKEN_FILE = "schwab_token.json"
 
+# --- LIVE NEW YORK MARKET CLOCK & SESSION STATUS ---
+ny_now = datetime.datetime.now(ZoneInfo("America/New_York"))
+t_mins = ny_now.hour * 60 + ny_now.minute
+if ny_now.weekday() < 5 and 570 <= t_mins < 960:
+    session_lbl = "🟢 RTH Open (9:30–16:00 ET)"
+elif ny_now.weekday() < 5 and 240 <= t_mins < 570:
+    session_lbl = "🟡 Pre-Market Session"
+else:
+    session_lbl = "🔵 Globex / Extended Hours"
+
 col_title, col_refresh, col_clock = st.columns((3, 1, 1))
 with col_title:
     st.title("⚡ Institutional Futures GEX Cockpit")
-    st.caption("Live Dealer Hedging Walls • Gamma Flip • 0DTE Filter")
+    st.caption(f"Live Dealer Hedging Walls • Gamma Flip • Expected Move • {session_lbl}")
 with col_refresh:
     auto_refresh = st.checkbox("🔄 Auto-Refresh (2m)", value=False)
     if st.button("Refresh Now"):
         st.rerun()
 with col_clock:
-    now = datetime.datetime.now()
-    st.metric(label="⏰ System Time (UTC)", value=now.strftime("%H:%M:%S"), delta=now.strftime("%a, %b %d"))
+    st.metric(label="⏰ NY Market Time (EST)", value=ny_now.strftime("%H:%M:%S"), delta=ny_now.strftime("%a, %b %d"))
 
 st.markdown("---")
 st.sidebar.header("🔑 Schwab 7-Day Connection")
@@ -129,19 +139,29 @@ def fetch_gex(etf, fut_symbols, fallback, tok, zero_dte_only, s_count):
     active_exp_label = all_exps[0].split(":")[0] if (zero_dte_only and all_exps) else f"All ({len(all_exps)} exps)"
     
     records = []
+    atm_ivs = []
     for m_key, mult in (("callExpDateMap", 1), ("putExpDateMap", -1)):
         for exp, strikes_map in data.get(m_key, {}).items():
             if exp not in target_exps:
                 continue
             for k, clist in strikes_map.items():
+                strike_f = float(k)
                 for c in clist:
                     gex = float(c.get("gamma", 0)) * float(c.get("openInterest", 0)) * 100 * spot * 0.01 * mult
-                    records.append({"ETF Strike": float(k), "Futures Level": round(float(k) * ratio, 1), "Net GEX ($M)": gex / 1e6})
+                    records.append({"ETF Strike": strike_f, "Futures Level": round(strike_f * ratio, 1), "Net GEX ($M)": gex / 1e6})
+                    if abs(strike_f - spot) / spot < 0.006:
+                        iv_val = float(c.get("volatility", 0))
+                        if iv_val > 0:
+                            atm_ivs.append(iv_val / 100.0)
     df = pd.DataFrame(records)
     if df.empty:
         return None
     grp = df.groupby(list(("ETF Strike", "Futures Level")), as_index=False).sum()
     flip_lvl = calculate_gamma_flip(grp, fut_spot)
+    net_gex_total = round(grp["Net GEX ($M)"].sum(), 2)
+    
+    avg_iv = sum(atm_ivs) / len(atm_ivs) if atm_ivs else 0.16
+    exp_move = round(fut_spot * avg_iv / math.sqrt(252), 1)
     
     return {
         "df": grp,
@@ -150,6 +170,8 @@ def fetch_gex(etf, fut_symbols, fallback, tok, zero_dte_only, s_count):
         "cw": grp.loc[grp["Net GEX ($M)"].idxmax()]["Futures Level"],
         "pw": grp.loc[grp["Net GEX ($M)"].idxmin()]["Futures Level"],
         "flip": flip_lvl,
+        "net_gex": net_gex_total,
+        "exp_move": exp_move,
         "exp_lbl": active_exp_label,
         "reg": "🟢 Positive Gamma" if fut_spot >= flip_lvl else "🔴 Negative Gamma"
     }
@@ -161,40 +183,25 @@ def render_card(col, title, etf, futs, fb):
         r = fetch_gex(etf, futs, fb, token, is_0dte, strike_win) if token else None
         if r:
             st.metric(f"Live {futs[0]} Spot ({r['exp_lbl']})", f"{r['fut']:,.2f}", f"{etf}: ${r['etf']:.2f} • {r['reg']}")
+            
             m1, m2, m3 = st.columns(3)
             m1.metric("🔴 Call Wall", f"{r['cw']:,.1f}")
             m2.metric("⚡ Gamma Flip", f"{r['flip']:,.1f}")
             m3.metric("🟢 Put Wall", f"{r['pw']:,.1f}")
+            
+            s1, s2 = st.columns(2)
+            s1.metric("💰 Net GEX Total", f"${r['net_gex']:+,.2f}M")
+            s2.metric("📏 Daily Exp. Move (±1σ)", f"±{r['exp_move']:,.1f} pts")
+            
             fig = px.bar(r["df"], x="Futures Level", y="Net GEX ($M)", hover_data=("ETF Strike",), color="Net GEX ($M)", color_continuous_scale=("#9b5de5", "#00bbf9"))
-            fig.add_vline(x=r["flip"], line_dash="dash", line_color="#facc15", annotation_text="Flip", annotation_position="top")
+            fig.add_vline(x=r["flip"], line_dash="dash", line_color="#facc15", annotation_text="Flip", annotation_position="top left")
+            fig.add_vline(x=r["fut"], line_dash="solid", line_color="#ffffff", annotation_text="Spot", annotation_position="top right")
             fig.update_layout(showlegend=False, coloraxis_showscale=False)
             st.plotly_chart(fig, use_container_width=True)
+            
+            st.code(f"{futs[0]} | Put Wall: {r['pw']:,.1f} | Flip: {r['flip']:,.1f} | Spot: {r['fut']:,.1f} | Call Wall: {r['cw']:,.1f}", language="text")
         else:
             st.info(f"Connect Schwab in sidebar to load {futs[0]}.")
 
 main_col, news_col = st.columns((3, 1))
 with main_col:
-    t1, t2 = st.tabs(("⚡ Primary Indices (NQ & ES)", "📊 Broad Market (RTY & YM)"))
-    with t1:
-        c1, c2 = st.columns(2)
-        render_card(c1, "🍏 Nasdaq-100: /NQ", "QQQ", ("/NQH27", "/NQZ26", "/NQ"), 41.3)
-        render_card(c2, "🇺🇸 S&P 500: /ES", "SPY", ("/ESH27", "/ESZ26", "/ES"), 10.0)
-    with t2:
-        c3, c4 = st.columns(2)
-        render_card(c3, "🚀 Russell 2000: /RTY", "IWM", ("/RTYH27", "/RTYZ26", "/RTY"), 10.0)
-        render_card(c4, "🏛️ Dow Jones: /YM", "DIA", ("/YMH27", "/YMZ26", "/YM"), 100.0)
-
-with news_col:
-    st.subheader("📰 Live Market Wire")
-    try:
-        rss = "https://" + "feeds.content.dowjones.io" + "/public/rss/mw_topstories"
-        root = ET.fromstring(requests.get(rss, headers={"User-Agent": "Mozilla/5.0"}, timeout=5).content)
-        for item in root.findall(".//item")[:6]:
-            st.markdown(f"🔹 **[{item.find('title').text}]({item.find('link').text})**")
-            st.markdown("---")
-    except Exception:
-        st.caption("News refreshing on next cycle.")
-
-if auto_refresh:
-    time.sleep(120)
-    st.rerun()
