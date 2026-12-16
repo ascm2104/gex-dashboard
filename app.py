@@ -185,7 +185,7 @@ def render_card(col, title, etf, futs, fb):
 
 
 
-t1, t2 = st.tabs(("⚡ Primary Indices (NQ & ES)", "📊 Broad Market (RTY & YM)"))
+t1, t2, t3 = st.tabs(("⚡ Primary Indices (NQ & ES)", "📊 Broad Market (RTY & YM)", "🌟 Magnificent 7 Stocks"))
 with t1:
     c1, c2 = st.columns(2)
     render_card(c1, "🍏 Nasdaq-100: /NQ", "QQQ", ("/NQH27", "/NQZ26", "/NQ"), 41.3)
@@ -194,8 +194,15 @@ with t2:
     c3, c4 = st.columns(2)
     render_card(c3, "🚀 Russell 2000: /RTY", "IWM", ("/RTYH27", "/RTYZ26", "/RTY"), 10.0)
     render_card(c4, "🏛️ Dow Jones: /YM", "DIA", ("/YMH27", "/YMZ26", "/YM"), 100.0)
+with t3:
+    mag7_pick = st.selectbox("Select Magnificent 7 Stock", ("NVDA", "AAPL", "MSFT", "TSLA", "AMZN", "META", "GOOGL"))
+    m_col1, m_col2 = st.columns((2, 1))
+    render_card(m_col1, f"📈 {mag7_pick} Dealer Gamma Profile", mag7_pick, (mag7_pick,), 1.0)
+    with m_col2:
+        st.info(f"💡 **How to Read {mag7_pick}:**\n\n* **White Line:** Live {mag7_pick} share price.\n* **Yellow Line:** Exact Gamma Flip strike.\n* **0DTE Toggle:** Use the sidebar to switch between weekly expiration and full open interest.")
 
 if auto_refresh:
     time.sleep(120)
     st.rerun()
+
 
